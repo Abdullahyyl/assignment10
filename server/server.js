@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
-import { Author } from "./models/Author.js";
+import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book } from "./models/Book.js";
 import {
   queryBooks,
@@ -32,6 +32,81 @@ app.use(express.json());
 function sendError(res, status, message) {
   return res.status(status).json({ error: message });
 }
+
+// The one place where database errors become HTTP errors. Every route reaches it:
+// Express 5 forwards the rejected promise of an async handler to the error middleware.
+function translateDbError(error) {
+  if (error.name === "ValidationError") {
+    const details = Object.values(error.errors).map((e) =>
+      e.name === "CastError" ? `${e.path} has an invalid value` : e.message,
+    );
+    return { status: 400, body: { error: "Validation failed", details } };
+  }
+  if (error.name === "CastError") {
+    return { status: 400, body: { error: `${error.path} has an invalid value` } };
+  }
+  if (error.code === 11000) {
+    const message = error.keyPattern?.name
+      ? "An author with this name already exists"
+      : "A book with this title and author already exists";
+    return { status: 409, body: { error: message } };
+  }
+  return null;
+}
+
+// Only known fields are copied, so "id", "_id", "createdAt" ... from a body are ignored
+function pickFields(body, fields) {
+  return Object.fromEntries(fields.filter((key) => key in body).map((key) => [key, body[key]]));
+}
+
+const AUTHOR_FIELDS = ["name", "born"];
+
+// Body routes need a JSON object
+function requireBody(req, res, next) {
+  if (!isPlainObject(req.body)) return sendError(res, 400, "Request body must be a JSON object");
+  next();
+}
+
+// --- Authors -----------------------------------------------------------
+
+app.get("/api/authors", async (req, res) => {
+  const authors = await Author.find().sort({ name: 1 }).collation(CASE_INSENSITIVE);
+  res.json(authors);
+});
+
+app.get("/api/authors/:id", async (req, res) => {
+  const author = await Author.findById(req.params.id);
+  if (!author) return sendError(res, 404, "Author not found");
+  res.json(author);
+});
+
+app.post("/api/authors", requireBody, async (req, res) => {
+  const author = await Author.create(pickFields(req.body, AUTHOR_FIELDS));
+  res.status(201).location(`/api/authors/${author.id}`).json(author);
+});
+
+app.patch("/api/authors/:id", requireBody, async (req, res) => {
+  const changes = pickFields(req.body, AUTHOR_FIELDS);
+  if (Object.keys(changes).length === 0) {
+    return sendError(res, 400, "Send at least one of: name, born");
+  }
+  const author = await Author.findById(req.params.id);
+  if (!author) return sendError(res, 404, "Author not found");
+  author.set(changes);
+  await author.save();
+  res.json(author);
+});
+
+app.delete("/api/authors/:id", async (req, res) => {
+  const author = await Author.findById(req.params.id);
+  if (!author) return sendError(res, 404, "Author not found");
+  // referential integrity is our job: MongoDB would happily delete the author
+  if (await Book.exists({ author: author._id })) {
+    return sendError(res, 409, "Cannot delete an author who still has books");
+  }
+  await author.deleteOne();
+  res.status(204).end();
+});
 
 // --- Books -------------------------------------------------------------
 
@@ -160,6 +235,9 @@ app.use((err, req, res, next) => {
   if (err.type === "entity.too.large") {
     return sendError(res, 413, "Request body is too large");
   }
+  const known = translateDbError(err);
+  if (known) return res.status(known.status).json(known.body);
+
   console.error(err); // full error stays on the server
   sendError(res, 500, "Something went wrong");
 });
