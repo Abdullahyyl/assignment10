@@ -1,5 +1,8 @@
 import express from "express";
 import cors from "cors";
+import mongoose from "mongoose";
+import { Author } from "./models/Author.js";
+import { Book } from "./models/Book.js";
 import {
   queryBooks,
   getAllBooks,
@@ -19,6 +22,7 @@ import {
 const app = express();
 const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
 
 // CORS: only the client's exact origin is allowed (never "*")
 app.use(cors({ origin: CLIENT_ORIGIN }));
@@ -159,6 +163,17 @@ app.use((err, req, res, next) => {
   console.error(err); // full error stays on the server
   sendError(res, 500, "Something went wrong");
 });
+
+// --- Start: connect and build the indexes BEFORE listening -------------
+
+try {
+  await mongoose.connect(MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+  await Promise.all([Author.init(), Book.init()]);
+} catch (error) {
+  console.error(`Could not connect to MongoDB: ${error.message}`);
+  console.error("Is it running? Try: docker compose up -d");
+  process.exit(1);
+}
 
 app.listen(PORT, () => {
   console.log(`API running at http://localhost:${PORT} (allowed origin: ${CLIENT_ORIGIN})`);
