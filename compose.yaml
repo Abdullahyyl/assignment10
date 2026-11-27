@@ -1,0 +1,13 @@
+# Local MongoDB for the Reading List server. Start it with: docker compose up -d
+name: readinglist
+
+services:
+  mongo:
+    image: mongo:8
+    ports:
+      - "127.0.0.1:27017:27017" # reachable from this computer only
+    volumes:
+      - mongo-data:/data/db # named volume: the data survives containers
+
+volumes:
+  mongo-data:
