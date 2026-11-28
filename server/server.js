@@ -3,19 +3,8 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
-import {
-  getAllBooks,
-  getBookById,
-  createBook,
-  replaceBook,
-  deleteBook,
-} from "./booksStore.js";
-import {
-  parseId,
-  isPlainObject,
-  validateBook,
-  pickBookFields,
-} from "./validate.js";
+import { getAllBooks } from "./booksStore.js";
+import { isPlainObject } from "./validate.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -59,7 +48,24 @@ function pickFields(body, fields) {
   return Object.fromEntries(fields.filter((key) => key in body).map((key) => [key, body[key]]));
 }
 
+const BOOK_FIELDS = ["title", "author", "year", "genre", "read", "rating", "tags"];
 const AUTHOR_FIELDS = ["name", "born"];
+
+// Returns an error message if "author" was sent but is not an existing author.
+// A missing author is left to the schema's "required" rule.
+async function checkAuthor(author) {
+  if (author === undefined || author === null || author === "") return null;
+  if (!isObjectId(author) || !(await Author.exists({ _id: author }))) {
+    return "author must be the id of an existing author";
+  }
+  return null;
+}
+
+// Rejects a malformed ":id" before it reaches the database
+app.param("id", (req, res, next, id) => {
+  if (!isObjectId(id)) return sendError(res, 400, "id must be a valid ObjectId");
+  next();
+});
 
 // Body routes need a JSON object
 function requireBody(req, res, next) {
@@ -179,68 +185,55 @@ app.get("/api/books/:id", async (req, res) => {
   res.json(book);
 });
 
-app.post("/api/books", async (req, res) => {
-  if (!isPlainObject(req.body)) {
-    return sendError(res, 400, "Request body must be a JSON object");
-  }
-  const { value, error } = validateBook(req.body);
-  if (error) return sendError(res, 400, error);
+app.post("/api/books", requireBody, async (req, res) => {
+  const data = pickFields(req.body, BOOK_FIELDS);
+  const authorError = await checkAuthor(data.author);
+  if (authorError) return sendError(res, 400, authorError);
 
-  const result = await createBook(value);
-  if (result.conflict) {
-    return sendError(res, 409, "A book with this title and author already exists");
-  }
-  res.status(201).location(`/api/books/${result.book.id}`).json(result.book);
+  const book = await Book.create(data);
+  await book.populate("author", "name");
+  res.status(201).location(`/api/books/${book.id}`).json(book);
 });
 
-app.put("/api/books/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return sendError(res, 400, "id must be a positive integer");
-  if (!isPlainObject(req.body)) {
-    return sendError(res, 400, "Request body must be a JSON object");
-  }
-  const { value, error } = validateBook(req.body);
-  if (error) return sendError(res, 400, error);
+// find -> change -> save(), so the whole document is validated
+async function updateBook(req, res, changes) {
+  const book = await Book.findById(req.params.id);
+  if (!book) return sendError(res, 404, "Book not found");
+  const authorError = await checkAuthor(changes.author);
+  if (authorError) return sendError(res, 400, authorError);
 
-  const result = await replaceBook(id, value);
-  if (result.notFound) return sendError(res, 404, `Book ${id} not found`);
-  if (result.conflict) {
-    return sendError(res, 409, "A book with this title and author already exists");
-  }
-  res.json(result.book);
+  book.set(changes);
+  await book.save();
+  await book.populate("author", "name");
+  res.json(book);
+}
+
+app.put("/api/books/:id", requireBody, async (req, res) => {
+  const body = req.body;
+  // a PUT replaces the book: omitted optional fields return to their defaults,
+  // omitted required fields become undefined and fail validation
+  await updateBook(req, res, {
+    title: body.title,
+    author: body.author,
+    year: body.year,
+    genre: body.genre ?? "other",
+    read: body.read ?? false,
+    rating: body.rating ?? null,
+    tags: body.tags ?? [],
+  });
 });
 
-app.patch("/api/books/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return sendError(res, 400, "id must be a positive integer");
-  if (!isPlainObject(req.body)) {
-    return sendError(res, 400, "Request body must be a JSON object");
-  }
-  const changes = pickBookFields(req.body);
+app.patch("/api/books/:id", requireBody, async (req, res) => {
+  const changes = pickFields(req.body, BOOK_FIELDS);
   if (Object.keys(changes).length === 0) {
-    return sendError(res, 400, "Send at least one of: title, author, year, genre, read, rating");
+    return sendError(res, 400, `Send at least one of: ${BOOK_FIELDS.join(", ")}`);
   }
-
-  const existing = await getBookById(id);
-  if (!existing) return sendError(res, 404, `Book ${id} not found`);
-
-  // the merged book must pass the same validation as a complete book
-  const { value, error } = validateBook({ ...existing, ...changes });
-  if (error) return sendError(res, 400, error);
-
-  const result = await replaceBook(id, value);
-  if (result.notFound) return sendError(res, 404, `Book ${id} not found`);
-  if (result.conflict) {
-    return sendError(res, 409, "A book with this title and author already exists");
-  }
-  res.json(result.book);
+  await updateBook(req, res, changes);
 });
 
 app.delete("/api/books/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return sendError(res, 400, "id must be a positive integer");
-  const deleted = await deleteBook(id);
-  if (!deleted) return sendError(res, 404, `Book ${id} not found`);
+  const book = await Book.findByIdAndDelete(req.params.id);
+  if (!book) return sendError(res, 404, "Book not found");
   res.status(204).end();
 });
 
