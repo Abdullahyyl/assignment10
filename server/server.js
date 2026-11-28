@@ -2,9 +2,8 @@ import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
-import { Book } from "./models/Book.js";
+import { Book, GENRES } from "./models/Book.js";
 import {
-  queryBooks,
   getAllBooks,
   getBookById,
   createBook,
@@ -16,7 +15,6 @@ import {
   isPlainObject,
   validateBook,
   pickBookFields,
-  parseListQuery,
 } from "./validate.js";
 
 const app = express();
@@ -24,8 +22,8 @@ const PORT = process.env.PORT || 3000;
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
 const MONGODB_URI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
 
-// CORS: only the client's exact origin is allowed (never "*")
-app.use(cors({ origin: CLIENT_ORIGIN }));
+// CORS: only the client's exact origin; X-Total-Count must be exposed to the browser
+app.use(cors({ origin: CLIENT_ORIGIN, exposedHeaders: ["X-Total-Count", "Location"] }));
 // Body parsing must come BEFORE the routes
 app.use(express.json());
 
@@ -53,6 +51,8 @@ function translateDbError(error) {
   }
   return null;
 }
+
+const isObjectId = (value) => mongoose.isObjectIdOrHexString(value);
 
 // Only known fields are copied, so "id", "_id", "createdAt" ... from a body are ignored
 function pickFields(body, fields) {
@@ -110,18 +110,72 @@ app.delete("/api/authors/:id", async (req, res) => {
 
 // --- Books -------------------------------------------------------------
 
+const SORT_FIELDS = ["title", "year", "rating", "createdAt"];
+
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Validates the query string and turns it into a filter, sort and page
+function parseListQuery(query) {
+  const names = ["genre", "read", "author", "tag", "q", "sort", "order", "limit", "page"];
+  for (const name of names) {
+    if (name in query && typeof query[name] !== "string") {
+      return { error: `query parameter "${name}" must be given exactly once` };
+    }
+  }
+
+  const { genre, read, author, tag, q, sort = "createdAt", order = "asc" } = query;
+  const { limit = "10", page = "1" } = query;
+  const filter = {};
+
+  if (genre !== undefined) {
+    if (!GENRES.includes(genre)) return { error: `genre must be one of: ${GENRES.join(", ")}` };
+    filter.genre = genre;
+  }
+  if (read !== undefined) {
+    if (read !== "true" && read !== "false") return { error: 'read must be "true" or "false"' };
+    filter.read = read === "true";
+  }
+  if (author !== undefined) {
+    if (!isObjectId(author)) return { error: "author must be a valid author id" };
+    filter.author = author;
+  }
+  if (tag !== undefined) {
+    if (tag.trim() === "") return { error: "tag must not be empty" };
+    filter.tags = tag.trim().toLowerCase();
+  }
+  if (q !== undefined && q.trim() !== "") {
+    filter.title = { $regex: escapeRegex(q.trim()), $options: "i" };
+  }
+  if (!SORT_FIELDS.includes(sort)) return { error: `sort must be one of: ${SORT_FIELDS.join(", ")}` };
+  if (order !== "asc" && order !== "desc") return { error: 'order must be "asc" or "desc"' };
+
+  const limitNumber = /^\d+$/.test(limit) ? Number(limit) : NaN;
+  if (!(limitNumber >= 1 && limitNumber <= 50)) return { error: "limit must be an integer from 1 to 50" };
+  const pageNumber = /^\d{1,9}$/.test(page) ? Number(page) : NaN;
+  if (!(pageNumber >= 1)) return { error: "page must be an integer of 1 or more" };
+
+  return { filter, sort, direction: order === "desc" ? -1 : 1, limit: limitNumber, page: pageNumber };
+}
+
 app.get("/api/books", async (req, res) => {
-  const parsed = parseListQuery(req.query);
-  if (parsed.error) return sendError(res, 400, parsed.error);
-  const books = await queryBooks(parsed.options);
-  res.json(books);
+  const { error, filter, sort, direction, limit, page } = parseListQuery(req.query);
+  if (error) return sendError(res, 400, error);
+
+  const pageQuery = Book.find(filter)
+    .sort({ [sort]: direction, _id: 1 }) // _id keeps paging stable for equal values
+    .skip((page - 1) * limit)
+    .limit(limit)
+    .populate("author", "name");
+  if (sort === "title") pageQuery.collation(CASE_INSENSITIVE);
+
+  // the page and the total of the SAME filter, at the same time
+  const [books, total] = await Promise.all([pageQuery, Book.countDocuments(filter)]);
+  res.set("X-Total-Count", String(total)).json(books);
 });
 
 app.get("/api/books/:id", async (req, res) => {
-  const id = parseId(req.params.id);
-  if (id === null) return sendError(res, 400, "id must be a positive integer");
-  const book = await getBookById(id);
-  if (!book) return sendError(res, 404, `Book ${id} not found`);
+  const book = await Book.findById(req.params.id).populate("author", "name");
+  if (!book) return sendError(res, 404, "Book not found");
   res.json(book);
 });
 
