@@ -3,8 +3,6 @@ import cors from "cors";
 import mongoose from "mongoose";
 import { Author, CASE_INSENSITIVE } from "./models/Author.js";
 import { Book, GENRES } from "./models/Book.js";
-import { getAllBooks } from "./booksStore.js";
-import { isPlainObject } from "./validate.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -42,6 +40,9 @@ function translateDbError(error) {
 }
 
 const isObjectId = (value) => mongoose.isObjectIdOrHexString(value);
+
+const isPlainObject = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 
 // Only known fields are copied, so "id", "_id", "createdAt" ... from a body are ignored
 function pickFields(body, fields) {
@@ -237,33 +238,34 @@ app.delete("/api/books/:id", async (req, res) => {
   res.status(204).end();
 });
 
-// --- Statistics: computed from the current data on every request -------
+// --- Statistics: computed by the database on every request -------------
 
 app.get("/api/stats", async (req, res) => {
-  const books = await getAllBooks();
-  const rated = books.filter((book) => book.rating !== null);
-  const byGenre = {};
-  for (const book of books) {
-    byGenre[book.genre] = (byGenre[book.genre] ?? 0) + 1;
-  }
-  const readCount = books.filter((book) => book.read).length;
+  const [result] = await Book.aggregate([
+    {
+      $facet: {
+        totals: [
+          {
+            $group: {
+              _id: null,
+              total: { $sum: 1 },
+              read: { $sum: { $cond: ["$read", 1, 0] } },
+              averageRating: { $avg: "$rating" }, // ignores null ratings
+            },
+          },
+        ],
+        byGenre: [{ $group: { _id: "$genre", count: { $sum: 1 } } }, { $sort: { _id: 1 } }],
+      },
+    },
+  ]);
+  const { total = 0, read = 0, averageRating = null } = result.totals[0] ?? {};
   res.json({
-    total: books.length,
-    read: readCount,
-    unread: books.length - readCount,
-    averageRating:
-      rated.length === 0
-        ? null
-        : Math.round((rated.reduce((sum, book) => sum + book.rating, 0) / rated.length) * 100) / 100,
-    byGenre,
+    total,
+    read,
+    unread: total - read,
+    averageRating: averageRating === null ? null : Math.round(averageRating * 100) / 100,
+    byGenre: Object.fromEntries(result.byGenre.map((g) => [g._id, g.count])),
   });
-});
-
-// Deliberately throws inside an async handler to prove the error middleware works
-// (documented in the README).
-app.get("/api/crash", async () => {
-  await Promise.resolve();
-  throw new Error("Deliberate crash for testing the error handler");
 });
 
 // --- 404 fallback for /api (registered after all routes, Express 5 safe) ---
