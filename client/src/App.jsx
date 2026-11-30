@@ -13,12 +13,16 @@ import BookList from "./components/BookList.jsx";
 import BookForm from "./components/BookForm.jsx";
 import StatsPanel from "./components/StatsPanel.jsx";
 import AuthorPanel from "./components/AuthorPanel.jsx";
+import Pagination from "./components/Pagination.jsx";
 
-const INITIAL_FILTERS = { q: "", genre: "", read: "", sort: "", order: "asc" };
+const PAGE_SIZE = 10;
+const INITIAL_FILTERS = { q: "", author: "", genre: "", read: "", sort: "", order: "asc" };
 
 export default function App() {
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  // filters and page change together, so one request is sent for both
+  const [query, setQuery] = useState({ filters: INITIAL_FILTERS, page: 1 });
   const [books, setBooks] = useState(null); // null = not loaded yet
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [stats, setStats] = useState(null);
@@ -38,15 +42,27 @@ export default function App() {
   const [busyId, setBusyId] = useState(null);
   const [actionError, setActionError] = useState(null);
 
-  // List: a new request whenever a filter changes. The cleanup aborts the previous
-  // request so an old response can never overwrite a newer one.
+  const { filters, page } = query;
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  // A changed filter goes back to the first page
+  const setFilters = (next) => setQuery({ filters: next, page: 1 });
+  const setPage = (next) => setQuery((current) => ({ ...current, page: next }));
+
+  // The cleanup aborts the previous request so an old response never wins
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
-    listBooks(filters, controller.signal)
-      .then((data) => {
-        setBooks(data);
+    listBooks({ ...query.filters, page: query.page, limit: PAGE_SIZE }, controller.signal)
+      .then((result) => {
+        // e.g. the last book of this page was deleted: go back one page
+        if (result.books.length === 0 && query.page > 1) {
+          setQuery({ filters: query.filters, page: query.page - 1 });
+          return;
+        }
+        setBooks(result.books);
+        setTotal(result.total);
         setLoading(false);
       })
       .catch((error) => {
@@ -55,7 +71,7 @@ export default function App() {
         setLoading(false);
       });
     return () => controller.abort();
-  }, [filters, reloadKey]);
+  }, [query, reloadKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -154,7 +170,11 @@ export default function App() {
   }
 
   const handleAddAuthor = (author) => runOnAuthors(() => createAuthor(author));
-  const handleDeleteAuthor = (author) => runOnAuthors(() => deleteAuthor(author.id));
+  const handleDeleteAuthor = (author) =>
+    runOnAuthors(async () => {
+      await deleteAuthor(author.id);
+      if (filters.author === author.id) setFilters({ ...filters, author: "" });
+    });
 
   function handleEdit(book) {
     setFormError(null);
@@ -174,7 +194,7 @@ export default function App() {
 
       <div className="layout">
         <main>
-          <Filters filters={filters} onChange={setFilters} />
+          <Filters filters={filters} authors={authors} onChange={setFilters} />
           {actionError && <p role="alert">{actionError}</p>}
           <BookList
             books={books}
@@ -186,6 +206,7 @@ export default function App() {
             onEdit={handleEdit}
             onDelete={handleDelete}
           />
+          <Pagination page={page} pageCount={pageCount} disabled={loading} onChange={setPage} />
         </main>
 
         <div className="side">

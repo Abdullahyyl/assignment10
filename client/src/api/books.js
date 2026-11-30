@@ -1,8 +1,9 @@
 import { request, buildQuery } from "./request.js";
 
+// The body is the page of books; the total number of matches comes in a header
 export async function listBooks(params, signal) {
-  const { data } = await request(`/books${buildQuery(params)}`, { signal });
-  return data;
+  const { data, headers } = await request(`/books${buildQuery(params)}`, { signal });
+  return { books: data, total: Number(headers.get("X-Total-Count")) };
 }
 
 export async function getStats(signal) {

@@ -1,7 +1,7 @@
 export const GENRES = ["fiction", "non-fiction", "science", "history", "fantasy", "other"];
 
 // Controlled filter bar: never mutates `filters`, always reports a new object
-export default function Filters({ filters, onChange }) {
+export default function Filters({ filters, authors, onChange }) {
   function update(key, value) {
     onChange({ ...filters, [key]: value });
   }
@@ -14,6 +14,14 @@ export default function Filters({ filters, onChange }) {
         value={filters.q}
         onChange={(e) => update("q", e.target.value)}
       />
+      <select value={filters.author} onChange={(e) => update("author", e.target.value)}>
+        <option value="">All authors</option>
+        {authors.map((author) => (
+          <option key={author.id} value={author.id}>
+            {author.name}
+          </option>
+        ))}
+      </select>
       <select value={filters.genre} onChange={(e) => update("genre", e.target.value)}>
         <option value="">All genres</option>
         {GENRES.map((genre) => (
