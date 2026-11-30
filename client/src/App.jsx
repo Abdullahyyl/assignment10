@@ -7,11 +7,12 @@ import {
   patchBook,
   deleteBook,
 } from "./api/books.js";
-import { listAuthors } from "./api/authors.js";
+import { listAuthors, createAuthor, deleteAuthor } from "./api/authors.js";
 import Filters from "./components/Filters.jsx";
 import BookList from "./components/BookList.jsx";
 import BookForm from "./components/BookForm.jsx";
 import StatsPanel from "./components/StatsPanel.jsx";
+import AuthorPanel from "./components/AuthorPanel.jsx";
 
 const INITIAL_FILTERS = { q: "", genre: "", read: "", sort: "", order: "asc" };
 
@@ -23,6 +24,10 @@ export default function App() {
   const [stats, setStats] = useState(null);
   const [statsError, setStatsError] = useState(null);
   const [authors, setAuthors] = useState([]);
+  const [authorError, setAuthorError] = useState(null);
+  const [authorBusy, setAuthorBusy] = useState(false);
+  // bumped after a confirmed author change
+  const [authorsKey, setAuthorsKey] = useState(0);
   // bumped after every confirmed change so list and stats are requested again
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -66,17 +71,17 @@ export default function App() {
     return () => controller.abort();
   }, [reloadKey]);
 
-  // The authors fill the select of the book form
+  // The authors fill the select of the book form and the author panel
   useEffect(() => {
     const controller = new AbortController();
     listAuthors(controller.signal)
       .then(setAuthors)
       .catch((error) => {
         if (error.name === "AbortError") return;
-        setActionError(error.message);
+        setAuthorError(error.message);
       });
     return () => controller.abort();
-  }, []);
+  }, [authorsKey]);
 
   const refresh = () => setReloadKey((key) => key + 1);
 
@@ -132,6 +137,25 @@ export default function App() {
     });
   }
 
+  // Resolves to true when the server confirmed, so the form can be cleared
+  async function runOnAuthors(action) {
+    setAuthorBusy(true);
+    setAuthorError(null);
+    try {
+      await action();
+      setAuthorsKey((key) => key + 1);
+      return true;
+    } catch (error) {
+      setAuthorError(error.message); // e.g. 409: the author still has books
+      return false;
+    } finally {
+      setAuthorBusy(false);
+    }
+  }
+
+  const handleAddAuthor = (author) => runOnAuthors(() => createAuthor(author));
+  const handleDeleteAuthor = (author) => runOnAuthors(() => deleteAuthor(author.id));
+
   function handleEdit(book) {
     setFormError(null);
     setEditing(book);
@@ -174,6 +198,13 @@ export default function App() {
             error={formError}
             onSubmit={handleFormSubmit}
             onCancel={handleCancelEdit}
+          />
+          <AuthorPanel
+            authors={authors}
+            error={authorError}
+            busy={authorBusy}
+            onAdd={handleAddAuthor}
+            onDelete={handleDeleteAuthor}
           />
         </div>
       </div>

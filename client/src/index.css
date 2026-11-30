@@ -104,3 +104,29 @@ body {
   padding: 0 0.5rem;
   font-size: 0.75rem;
 }
+
+.panel {
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.author-list {
+  list-style: none;
+  padding: 0;
+}
+
+.author-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.author-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
