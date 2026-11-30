@@ -14,6 +14,7 @@ import BookForm from "./components/BookForm.jsx";
 import StatsPanel from "./components/StatsPanel.jsx";
 import AuthorPanel from "./components/AuthorPanel.jsx";
 import Pagination from "./components/Pagination.jsx";
+import ErrorMessage from "./components/ErrorMessage.jsx";
 
 const PAGE_SIZE = 10;
 const INITIAL_FILTERS = { q: "", author: "", genre: "", read: "", sort: "", order: "asc" };
@@ -30,10 +31,9 @@ export default function App() {
   const [authors, setAuthors] = useState([]);
   const [authorError, setAuthorError] = useState(null);
   const [authorBusy, setAuthorBusy] = useState(false);
-  // bumped after a confirmed author change
-  const [authorsKey, setAuthorsKey] = useState(0);
-  // bumped after every confirmed change so list and stats are requested again
+  // bumped after a confirmed change so the data is requested again
   const [reloadKey, setReloadKey] = useState(0);
+  const [authorsKey, setAuthorsKey] = useState(0);
 
   const [editing, setEditing] = useState(null);
   const [formKey, setFormKey] = useState(0);
@@ -87,14 +87,13 @@ export default function App() {
     return () => controller.abort();
   }, [reloadKey]);
 
-  // The authors fill the select of the book form and the author panel
   useEffect(() => {
     const controller = new AbortController();
     listAuthors(controller.signal)
       .then(setAuthors)
       .catch((error) => {
         if (error.name === "AbortError") return;
-        setAuthorError(error.message);
+        setAuthorError(error);
       });
     return () => controller.abort();
   }, [authorsKey]);
@@ -116,7 +115,7 @@ export default function App() {
       setFormKey((key) => key + 1);
       refresh();
     } catch (error) {
-      setFormError(error.message);
+      setFormError(error);
     } finally {
       setSubmitting(false);
     }
@@ -129,7 +128,7 @@ export default function App() {
       await action();
       refresh();
     } catch (error) {
-      setActionError(error.message);
+      setActionError(error);
     } finally {
       setBusyId(null);
     }
@@ -153,7 +152,6 @@ export default function App() {
     });
   }
 
-  // Resolves to true when the server confirmed, so the form can be cleared
   async function runOnAuthors(action) {
     setAuthorBusy(true);
     setAuthorError(null);
@@ -162,7 +160,7 @@ export default function App() {
       setAuthorsKey((key) => key + 1);
       return true;
     } catch (error) {
-      setAuthorError(error.message); // e.g. 409: the author still has books
+      setAuthorError(error); // e.g. 409: the author still has books
       return false;
     } finally {
       setAuthorBusy(false);
@@ -170,6 +168,7 @@ export default function App() {
   }
 
   const handleAddAuthor = (author) => runOnAuthors(() => createAuthor(author));
+
   const handleDeleteAuthor = (author) =>
     runOnAuthors(async () => {
       await deleteAuthor(author.id);
@@ -195,7 +194,7 @@ export default function App() {
       <div className="layout">
         <main>
           <Filters filters={filters} authors={authors} onChange={setFilters} />
-          {actionError && <p role="alert">{actionError}</p>}
+          <ErrorMessage error={actionError} />
           <BookList
             books={books}
             loading={loading}

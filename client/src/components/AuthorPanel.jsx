@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ErrorMessage from "./ErrorMessage.jsx";
 
 // Add and delete authors. onAdd resolves to true when the server confirmed.
 export default function AuthorPanel({ authors, error, busy, onAdd, onDelete }) {
@@ -43,7 +44,7 @@ export default function AuthorPanel({ authors, error, busy, onAdd, onDelete }) {
           Add author
         </button>
       </form>
-      {error && <p role="alert">{error}</p>}
+      <ErrorMessage error={error} />
     </section>
   );
 }

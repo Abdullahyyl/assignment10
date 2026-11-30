@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GENRES } from "./Filters.jsx";
+import ErrorMessage from "./ErrorMessage.jsx";
 
 // Used for both adding (book = null, POST) and editing (book given, PUT).
 // The parent gives it a different `key` for each book so the fields reset.
@@ -83,7 +84,7 @@ export default function BookForm({ book, authors, submitting, error, onSubmit, o
         onChange={(e) => setTags(e.target.value)}
       />
 
-      {error && <p role="alert">{error}</p>}
+      <ErrorMessage error={error} />
 
       <div className="form-buttons">
         <button type="submit" disabled={submitting}>
