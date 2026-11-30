@@ -239,3 +239,50 @@ This is the document the book's `author` id points to; `createdAt` and `updatedA
 ```
 
 `title_1_author_1` is my unique index. Its collation (`strength: 2`) makes the comparison ignore letter case (some default collation fields are shortened here).
+
+## Reasoning questions
+
+### 1. Persistence (experiment)
+
+I inserted a test book (11 books) and restarted the server: the book was still there, because the data is in MongoDB, not in the Node process. After `docker compose down` and `up -d` the count was still 11, but after `docker compose down -v` and `up -d` (without seeding) it was 0. The part of `compose.yaml` that explains this is the named volume `mongo-data:/data/db`: `down` removes the container but keeps the volume, while `-v` removes the volume and the data with it.
+
+### 2. `unique` (experiment)
+
+Creating `dune` by the same author again gave a `MongoServerError` with code `11000` (`E11000 duplicate key error ... index: title_1_author_1`). `unique` is not a validator: it only asks Mongoose to build a unique index, and the *database* rejects the second write, so it does not appear as a `ValidationError`. My `translateDbError` function checks `error.code === 11000` and answers `409`; this also works when two requests arrive at the same time, which a "search first, then insert" check would not.
+
+### 3. Update validators (experiment)
+
+`findByIdAndUpdate(id, { year: 3000 })` with no options saved the future year without any complaint. With `{ runValidators: true }` it failed with `ValidationError: year: year cannot be in the future`. But when I then sent `{ read: false }` with `runValidators: true` for a rated book, it was **accepted** and left `read: false, rating: 5`: update validators only check the paths in the update, not the whole document. With find -> change -> `save()` the document is validated as a whole, so the `rating` rule works (my `pre("validate")` hook re-checks `rating` when `read` changes).
+
+### 4. Not found vs invalid
+
+A malformed id like `123` cannot be an ObjectId at all: `Book.findById("123")` throws a `CastError`. A well-formed id that matches nothing, like `0123456789abcdef01234567`, is a valid query that simply returns `null`. My API answers `400` for the first (checked with `isObjectIdOrHexString` before querying) and `404` for the second.
+
+### 5. Embedding vs referencing
+
+Tags are small strings that belong to one book, are always read together with it and have no life of their own, so they are embedded. An author is shared by many books and has its own fields and routes, so it is referenced: renaming an author changes one document. If I wanted to manage tags themselves (rename a tag everywhere, give it a description or colour, list all tags with counts), I would move them to their own collection and reference them.
+
+### 6. Integrity and `populate` (experiment)
+
+I removed the check and deleted an author who had a book. Requesting that book then showed `"author": null`: the book still holds the old id, but `populate` finds no document for it, and MongoDB did nothing to stop it. With `mongoose.set("debug", true)`, listing ten books sent **two** queries: `books.find(...)` and then one `authors.find({ _id: { $in: [...] } })` with the distinct author ids; Mongoose then puts each author into its book.
+
+### 7. Secrets and configuration
+
+The connection string is in `server/.env` (not committed, listed in `.gitignore`) and as a placeholder/local default in `server/.env.example`, `server.js` and `seed.js` (committed; it has no password). A classmate, or someone using a hosted database, only changes `MONGODB_URI` in their own `.env`; no code has to be edited.
+
+## Self-study notes
+
+- **Case-insensitive uniqueness:** I used a unique index with a collation (`{ locale: "en", strength: 2 }`) instead of an extra normalised field. I tested it by creating `DUNE` for the same author, which gave `409`. The same collation is used for the author name index and for sorting by title or name.
+- **Aggregation for statistics:** `/api/stats` uses `Book.aggregate` with `$facet`: one `$group` for total, read and `$avg` of rating (which ignores `null` and gives `null` when nothing is rated) and one `$group` by genre. The database does the counting, so the server does not load every book.
+- **`isValidObjectId` vs `isObjectIdOrHexString`:** `isObjectIdOrHexString` is true only for an ObjectId or a 24-character hex string. The documentation describes `isValidObjectId` as "can Mongoose cast this", which is a looser question. For the values I tried (`"123"`, a 12-character string, the number `123`, a 24-hex string) both gave the same answers in my version, but I use `isObjectIdOrHexString` because it states exactly what I want.
+- **Mongoose debug:** `mongoose.set("debug", true)` prints every query; it showed that `populate` is a second query with `$in`, not a join.
+- **`lean()`:** it returns plain objects instead of Mongoose documents, so the `toJSON` transform does not run: my test showed `_id` and `__v` in the result and no `id`. That is why I do not use `lean()` for responses.
+- **MongoDB logs:** `docker compose logs mongo` shows the server's JSON log lines, for example `"msg":"Waiting for connections"` when it is ready.
+- **CORS and `X-Total-Count`:** a browser only lets the page read custom response headers that the server lists in `Access-Control-Expose-Headers`, so I added `exposedHeaders: ["X-Total-Count", "Location"]` to `cors`.
+
+## Challenges
+
+- Making the `rating` rule hold for `PATCH` requests that only send `read`: `save()` validates only changed paths, so I had to mark `rating` for validation when `read` changes.
+- `PUT` must reset omitted optional fields, so I set every field explicitly with its default.
+- Keeping paging correct in the client: a changed filter returns to page 1, and an emptied page goes back one page.
+- Checking referential integrity myself, because MongoDB does not do it.
