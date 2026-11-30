@@ -90,3 +90,17 @@ body {
 [role="alert"] {
   color: #b91c1c;
 }
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+
+.tag {
+  background: #e5e7eb;
+  border-radius: 999px;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+}

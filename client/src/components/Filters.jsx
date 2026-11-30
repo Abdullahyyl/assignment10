@@ -10,7 +10,7 @@ export default function Filters({ filters, onChange }) {
     <div className="filters">
       <input
         type="search"
-        placeholder="Search title or author"
+        placeholder="Search title"
         value={filters.q}
         onChange={(e) => update("q", e.target.value)}
       />
@@ -28,9 +28,8 @@ export default function Filters({ filters, onChange }) {
         <option value="false">Unread</option>
       </select>
       <select value={filters.sort} onChange={(e) => update("sort", e.target.value)}>
-        <option value="">Sort: default</option>
+        <option value="">Sort: date added</option>
         <option value="title">Sort: title</option>
-        <option value="author">Sort: author</option>
         <option value="year">Sort: year</option>
         <option value="rating">Sort: rating</option>
       </select>

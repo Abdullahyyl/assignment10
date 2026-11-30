@@ -2,10 +2,19 @@ export default function BookItem({ book, busy, onToggleRead, onRate, onEdit, onD
   return (
     <li className={`book${busy ? " busy" : ""}`}>
       <div className="book-main">
-        <strong>{book.title}</strong> <span>by {book.author}</span>
+        <strong>{book.title}</strong> <span>by {book.author?.name ?? "unknown author"}</span>
         <div className="meta">
           {book.year} - {book.genre}
         </div>
+        {book.tags.length > 0 && (
+          <div className="tags">
+            {book.tags.map((tag, index) => (
+              <span key={`${tag}-${index}`} className="tag">
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <label>

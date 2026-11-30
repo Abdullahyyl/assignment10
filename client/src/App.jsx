@@ -7,6 +7,7 @@ import {
   patchBook,
   deleteBook,
 } from "./api/books.js";
+import { listAuthors } from "./api/authors.js";
 import Filters from "./components/Filters.jsx";
 import BookList from "./components/BookList.jsx";
 import BookForm from "./components/BookForm.jsx";
@@ -21,6 +22,7 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [stats, setStats] = useState(null);
   const [statsError, setStatsError] = useState(null);
+  const [authors, setAuthors] = useState([]);
   // bumped after every confirmed change so list and stats are requested again
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -63,6 +65,18 @@ export default function App() {
       });
     return () => controller.abort();
   }, [reloadKey]);
+
+  // The authors fill the select of the book form
+  useEffect(() => {
+    const controller = new AbortController();
+    listAuthors(controller.signal)
+      .then(setAuthors)
+      .catch((error) => {
+        if (error.name === "AbortError") return;
+        setActionError(error.message);
+      });
+    return () => controller.abort();
+  }, []);
 
   const refresh = () => setReloadKey((key) => key + 1);
 
@@ -155,6 +169,7 @@ export default function App() {
           <BookForm
             key={formKey}
             book={editing}
+            authors={authors}
             submitting={submitting}
             error={formError}
             onSubmit={handleFormSubmit}

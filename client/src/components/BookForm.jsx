@@ -3,24 +3,30 @@ import { GENRES } from "./Filters.jsx";
 
 // Used for both adding (book = null, POST) and editing (book given, PUT).
 // The parent gives it a different `key` for each book so the fields reset.
-export default function BookForm({ book, submitting, error, onSubmit, onCancel }) {
+export default function BookForm({ book, authors, submitting, error, onSubmit, onCancel }) {
   const [title, setTitle] = useState(book?.title ?? "");
-  const [author, setAuthor] = useState(book?.author ?? "");
+  const [author, setAuthor] = useState(book?.author?.id ?? "");
   const [year, setYear] = useState(book ? String(book.year) : "");
-  const [genre, setGenre] = useState(book?.genre ?? "fiction");
+  const [genre, setGenre] = useState(book?.genre ?? "other");
   const [read, setRead] = useState(book?.read ?? false);
   const [rating, setRating] = useState(book?.rating ? String(book.rating) : "");
+  const [tags, setTags] = useState(book?.tags.join(", ") ?? "");
 
   function handleSubmit(event) {
     event.preventDefault();
     // no client-side validation of the values: the server decides and explains
     onSubmit({
       title,
-      author,
-      year: year === "" ? null : Number(year),
+      // empty fields are left out so the server answers "... is required"
+      author: author || undefined,
+      year: year === "" ? undefined : Number(year),
       genre,
       read,
       rating: read && rating !== "" ? Number(rating) : null,
+      tags: tags
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean),
     });
   }
 
@@ -33,7 +39,14 @@ export default function BookForm({ book, submitting, error, onSubmit, onCancel }
     <form className="book-form" onSubmit={handleSubmit}>
       <h2>{book ? `Edit "${book.title}"` : "Add a book"}</h2>
       <input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <input placeholder="Author" value={author} onChange={(e) => setAuthor(e.target.value)} />
+      <select value={author} onChange={(e) => setAuthor(e.target.value)}>
+        <option value="">Choose an author</option>
+        {authors.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </select>
       <input
         type="number"
         placeholder="Year"
@@ -63,6 +76,12 @@ export default function BookForm({ book, submitting, error, onSubmit, onCancel }
           </option>
         ))}
       </select>
+
+      <input
+        placeholder="Tags, comma separated"
+        value={tags}
+        onChange={(e) => setTags(e.target.value)}
+      />
 
       {error && <p role="alert">{error}</p>}
 
